@@ -1,0 +1,6 @@
+{
+  "name": "Fun Walk — Cetak Ulang & Verifikasi Tiket",
+  "description": "Website cetak ulang e-ticket dari import Excel dengan validasi keamanan NIK & nomor telepon, pemindai barcode otomatis, serta integrasi Supabase dan Vercel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
