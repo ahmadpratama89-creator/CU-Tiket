@@ -36,7 +36,7 @@ export function createApp() {
   // --- Admin Auth Endpoints ---
   app.get('/api/admin/auth/status', async (req, res) => {
     try {
-      const { mode, usernameHint } = await getAdminAuthMode();
+      const { mode, usernameHint, supabaseConnected, connectionHint } = await getAdminAuthMode();
       const authHeader = req.headers.authorization;
       let authenticated = false;
       let username: string | undefined;
@@ -49,7 +49,14 @@ export function createApp() {
         }
       }
 
-      res.json({ mode, usernameHint, authenticated, username });
+      res.json({
+        mode,
+        usernameHint,
+        authenticated,
+        username,
+        supabaseConnected,
+        connectionHint,
+      });
     } catch (error) {
       console.error('Admin auth status error:', error);
       res.status(500).json({ error: 'Gagal memeriksa status autentikasi admin.' });

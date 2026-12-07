@@ -14,6 +14,7 @@ export function AdminLoginCard({ onAuthenticated }: AdminLoginCardProps) {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [connectionHint, setConnectionHint] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -24,10 +25,17 @@ export function AdminLoginCard({ onAuthenticated }: AdminLoginCardProps) {
         (data: {
           mode?: 'env' | 'supabase_auth' | 'claimed' | 'unclaimed';
           usernameHint?: string;
+          supabaseConnected?: boolean;
+          connectionHint?: string;
         }) => {
           if (cancelled) return;
           const nextMode = data.mode || 'unclaimed';
           setMode(nextMode);
+          if (data.connectionHint && !data.supabaseConnected) {
+            setConnectionHint(data.connectionHint);
+          } else {
+            setConnectionHint('');
+          }
           if (data.usernameHint) {
             setUsername(data.usernameHint);
           } else if (nextMode !== 'supabase_auth') {
@@ -122,6 +130,16 @@ export function AdminLoginCard({ onAuthenticated }: AdminLoginCardProps) {
           </p>
         </div>
       </div>
+
+      {connectionHint && (
+        <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          <div>
+            <p className="font-semibold">Database Supabase Belum Terhubung</p>
+            <p className="mt-0.5 text-amber-800">{connectionHint}</p>
+          </div>
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="mt-6 space-y-4">
         <div>

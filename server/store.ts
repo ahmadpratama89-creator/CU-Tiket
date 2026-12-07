@@ -218,28 +218,73 @@ function safeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function cleanEnvValue(value: string | undefined): string {
+  if (!value) return '';
+  let trimmed = value.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+export function resolveSupabaseEnv(): {
+  url: string;
+  serviceKey: string;
+  anonKey: string;
+} {
+  const rawUrl =
+    cleanEnvValue(process.env.SUPABASE_URL) ||
+    cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL) ||
+    cleanEnvValue(process.env.VITE_SUPABASE_URL) ||
+    cleanEnvValue(process.env.PUBLIC_SUPABASE_URL);
+
+  const url = rawUrl.replace(/\/+$/, '');
+
+  const serviceKey =
+    cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY) ||
+    cleanEnvValue(process.env.SUPABASE_SECRET_KEY) ||
+    cleanEnvValue(process.env.SUPABASE_SERVICE_KEY);
+
+  const anonKey =
+    cleanEnvValue(process.env.SUPABASE_ANON_KEY) ||
+    cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) ||
+    cleanEnvValue(process.env.VITE_SUPABASE_ANON_KEY) ||
+    cleanEnvValue(process.env.PUBLIC_SUPABASE_ANON_KEY) ||
+    serviceKey;
+
+  return { url, serviceKey, anonKey };
+}
+
+function isValidSupabaseHttpUrl(url: string): boolean {
+  return /^https?:\/\/.+/i.test(url) && !url.includes('MY_SUPABASE');
+}
+
 let supabaseClient: SupabaseClient | null = null;
+let supabaseClientSignature = '';
+
 export function getSupabase(): SupabaseClient | null {
-  const url = process.env.SUPABASE_URL?.trim();
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!url || !key) return null;
-  if (!/^https?:\/\//i.test(url) || url.includes('MY_SUPABASE') || key.includes('MY_SUPABASE')) {
+  const { url, serviceKey } = resolveSupabaseEnv();
+  if (!url || !serviceKey) return null;
+  if (!isValidSupabaseHttpUrl(url) || serviceKey.includes('MY_SUPABASE')) {
     return null;
   }
-  if (!supabaseClient) {
-    supabaseClient = createClient(url, key, {
+  const sig = `${url}|${serviceKey.slice(0, 12)}`;
+  if (!supabaseClient || supabaseClientSignature !== sig) {
+    supabaseClient = createClient(url, serviceKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
+    supabaseClientSignature = sig;
   }
   return supabaseClient;
 }
 
 export function getSupabaseAuthClient(): SupabaseClient | null {
-  const url = process.env.SUPABASE_URL?.trim();
-  const anonKey =
-    process.env.SUPABASE_ANON_KEY?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const { url, anonKey } = resolveSupabaseEnv();
   if (!url || !anonKey) return null;
-  if (!/^https?:\/\//i.test(url) || url.includes('MY_SUPABASE')) return null;
+  if (!isValidSupabaseHttpUrl(url) || anonKey.includes('MY_SUPABASE')) return null;
   return createClient(url, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
@@ -255,16 +300,59 @@ export class SchemaMigrationError extends Error {
 export async function getStorageHealth(): Promise<{
   storage: 'supabase' | 'local';
   connected: boolean;
+  configured: {
+    url: boolean;
+    serviceRoleKey: boolean;
+    anonKey: boolean;
+  };
+  error?: string;
 }> {
+  const { url, serviceKey, anonKey } = resolveSupabaseEnv();
+  const configured = {
+    url: isValidSupabaseHttpUrl(url),
+    serviceRoleKey: Boolean(serviceKey && !serviceKey.includes('MY_SUPABASE')),
+    anonKey: Boolean(anonKey && !anonKey.includes('MY_SUPABASE')),
+  };
+
   const sb = getSupabase();
   if (!sb) {
-    return { storage: 'local', connected: true };
+    const missing: string[] = [];
+    if (!configured.url) missing.push('SUPABASE_URL');
+    if (!configured.serviceRoleKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
+    return {
+      storage: 'local',
+      connected: false,
+      configured,
+      error:
+        missing.length > 0
+          ? `Environment variable ${missing.join(' & ')} belum tersedia di server.`
+          : 'Konfigurasi Supabase belum valid.',
+    };
   }
-  const { error } = await sb.from('events').select('id', { count: 'exact', head: true });
-  return {
-    storage: 'supabase',
-    connected: !error,
-  };
+
+  try {
+    const { error } = await sb.from('events').select('id', { count: 'exact', head: true });
+    if (error) {
+      return {
+        storage: 'supabase',
+        connected: false,
+        configured,
+        error: error.message,
+      };
+    }
+    return {
+      storage: 'supabase',
+      connected: true,
+      configured,
+    };
+  } catch (err) {
+    return {
+      storage: 'supabase',
+      connected: false,
+      configured,
+      error: err instanceof Error ? err.message : 'Gagal menghubungi server Supabase.',
+    };
+  }
 }
 
 function getLocalDbPath(): string {

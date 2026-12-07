@@ -4,8 +4,10 @@ import {
   checkSupabaseAdminProfile,
   claimAdminCredential,
   getAdminCredential,
+  getStorageHealth,
   getSupabaseAuthClient,
   hasSupabaseProfilesTable,
+  resolveSupabaseEnv,
 } from './store.ts';
 
 const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
@@ -15,7 +17,16 @@ const TOKEN_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 const loginAttempts = new Map<string, { count: number; lockedUntil: number }>();
 
 function getSigningSecret(): string {
-  return process.env.SESSION_SECRET?.trim() || EPHEMERAL_SECRET;
+  const explicit = process.env.SESSION_SECRET?.trim();
+  if (explicit) return explicit;
+  const { serviceKey } = resolveSupabaseEnv();
+  if (serviceKey) {
+    return crypto
+      .createHmac('sha256', 'funwalk-serverless-session-v1')
+      .update(serviceKey)
+      .digest('hex');
+  }
+  return EPHEMERAL_SECRET;
 }
 
 function constantTimeEquals(a: string, b: string): boolean {
@@ -124,20 +135,43 @@ export function requireAdminAuth(req: AdminAuthRequest, res: Response, next: Nex
 export async function getAdminAuthMode(): Promise<{
   mode: 'env' | 'supabase_auth' | 'claimed' | 'unclaimed';
   usernameHint?: string;
+  supabaseConnected?: boolean;
+  connectionHint?: string;
 }> {
+  const health = await getStorageHealth();
+  const connectionHint =
+    !health.connected || health.storage !== 'supabase'
+      ? health.error ||
+        'Koneksi ke database Supabase belum aktif di environment server. Pastikan SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, dan SUPABASE_ANON_KEY telah diatur di Environment Variables Vercel.'
+      : undefined;
+
   const envPass = process.env.ADMIN_PASSCODE?.trim();
   if (envPass) {
-    return { mode: 'env', usernameHint: process.env.ADMIN_USERNAME?.trim() || 'admin' };
+    return {
+      mode: 'env',
+      usernameHint: process.env.ADMIN_USERNAME?.trim() || 'admin',
+      supabaseConnected: health.storage === 'supabase' && health.connected,
+      connectionHint,
+    };
   }
   const sbReady = await hasSupabaseProfilesTable();
   if (sbReady) {
-    return { mode: 'supabase_auth' };
+    return { mode: 'supabase_auth', supabaseConnected: true };
   }
   const stored = await getAdminCredential();
   if (stored) {
-    return { mode: 'claimed', usernameHint: stored.username };
+    return {
+      mode: 'claimed',
+      usernameHint: stored.username,
+      supabaseConnected: false,
+      connectionHint,
+    };
   }
-  return { mode: 'unclaimed' };
+  return {
+    mode: 'unclaimed',
+    supabaseConnected: false,
+    connectionHint,
+  };
 }
 
 export async function setupInitialAdmin(usernameInput: string, passwordInput: string) {
